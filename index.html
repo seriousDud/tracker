@@ -459,7 +459,7 @@
         <div class="pt-2 border-t border-[#14533d]/10 space-y-1">
           <label class="block text-xs font-bold text-[#14533d]">Gemini API-Key (optional)</label>
           <input id="setApiKey" type="password" placeholder="AIza... (bleibt lokal im Browser)" class="glass-input w-full rounded-xl px-3 py-2 text-xs" />
-          <p class="text-[10px] text-[#54665f]">Für Gemini 2.0 Flash Freitext-KI und Foto-Scan. Ohne Key läuft der Offline-Parser.</p>
+          <p class="text-[10px] text-[#54665f]">Für Gemini 3.8 Flash Freitext-KI und Foto-Scan. Ohne Key läuft der Offline-Parser.</p>
         </div>
 
         <div class="flex items-center justify-between pt-2">
@@ -810,7 +810,7 @@
     async function estimateFood(text) {
       if (!settings.apiKey) return offlineEstimate(text);
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
         const body = {
           contents: [{ parts: [{ text: `Schätze realistische Nährwerte für: "${text}". Antworte NUR als reines JSON-Objekt ohne Markdown mit den Schlüsseln: name (String), kcal (Zahl), p (Protein g), c (Kohlenhydrate g), f (Fett g).` }] }],
           generationConfig: { responseMimeType: 'application/json' }
@@ -1085,8 +1085,8 @@
           statusEl.textContent = 'Kein API-Key – Werte manuell eintragen oder in Einstellungen Key hinterlegen.';
           return;
         }
-        statusEl.textContent = 'Analysiere Foto mit Gemini 2.0 Flash…';
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
+        statusEl.textContent = 'Analysiere Foto mit Gemini 3.8 Flash…';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
         const payload = {
           contents: [{
             parts: [
@@ -1439,7 +1439,7 @@
 
       const aiBadge = document.getElementById('aiModeBadge');
       if (aiBadge) {
-        aiBadge.textContent = settings.apiKey ? 'Gemini 2.0 Flash' : 'Offline-Parser';
+        aiBadge.textContent = settings.apiKey ? 'Gemini 3.8 Flash' : 'Offline-Parser';
         aiBadge.className = settings.apiKey
           ? 'text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#d6ece3] text-[#14533d]'
           : 'text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/70 text-[#54665f]';
