@@ -653,6 +653,30 @@
     function loadJSON(key, fallback) {
       try {
         const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function normalizeDay(day) {
+      const base = { meals: { 'Frühstück': [], 'Mittagessen': [], 'Abendessen': [], 'Snacks': [] }, sports: [], steps: 0 };
+      if (!day || typeof day !== 'object') return base;
+      const meals = { ...base.meals, ...(day.meals || {}) };
+      MEAL_CATS.forEach(cat => { if (!Array.isArray(meals[cat])) meals[cat] = []; });
+      const sports = Array.isArray(day.sports) ? day.sports : [];
+      const steps = Number(day.steps) || 0;
+      return { meals, sports, steps };
+    }
+
     function dedupeList(arr, keyFn) {
       const seen = new Set();
       return (arr || []).filter(item => {
