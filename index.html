@@ -653,30 +653,27 @@
     function loadJSON(key, fallback) {
       try {
         const raw = localStorage.getItem(key);
-        return raw ? JSON.parse(raw) : fallback;
-      } catch {
-        return fallback;
-      }
+    function dedupeList(arr, keyFn) {
+      const seen = new Set();
+      return (arr || []).filter(item => {
+        const k = keyFn(item);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
     }
 
-    function escapeHtml(str) {
-      return String(str || '').replace(/[&<>"']/g, m => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      }[m]));
-    }
-
-    function normalizeDay(val) {
-      const meals = val.meals || {};
-      return {
-        meals: {
-          'Frühstück': Array.isArray(meals['Frühstück']) ? meals['Frühstück'] : [],
-          'Mittagessen': Array.isArray(meals['Mittagessen']) ? meals['Mittagessen'] : (Array.isArray(meals['Mittag']) ? meals['Mittag'] : []),
-          'Abendessen': Array.isArray(meals['Abendessen']) ? meals['Abendessen'] : (Array.isArray(meals['Abend']) ? meals['Abend'] : []),
-          'Snacks': Array.isArray(meals['Snacks']) ? meals['Snacks'] : []
-        },
-        sports: Array.isArray(val.sports) ? val.sports : [],
-        steps: Number(val.steps) || 0
-      };
+    function dedupeDay(day) {
+      const norm = normalizeDay(day);
+      MEAL_CATS.forEach(cat => {
+        norm.meals[cat] = dedupeList(norm.meals[cat], it =>
+          `${it.name || ''}|${Math.round(Number(it.kcal) || 0)}|${Number(it.p) || 0}|${Number(it.c) || 0}|${Number(it.f) || 0}`
+        );
+      });
+      norm.sports = dedupeList(norm.sports, s =>
+        `${s.name || ''}|${Math.round(Number(s.kcal) || 0)}`
+      );
+      return norm;
     }
 
     function mergeDaysMap(target, source) {
@@ -685,21 +682,15 @@
         if (!val || typeof val !== 'object') return;
         const norm = normalizeDay(val);
         if (!target[dk]) {
-          target[dk] = norm;
+          target[dk] = dedupeDay(norm);
         } else {
           const cur = normalizeDay(target[dk]);
           MEAL_CATS.forEach(cat => {
-            const seen = new Set(cur.meals[cat].map(x => x.id));
-            (norm.meals[cat] || []).forEach(it => {
-              if (!it.id || !seen.has(it.id)) cur.meals[cat].push(it);
-            });
+            cur.meals[cat] = [...cur.meals[cat], ...(norm.meals[cat] || [])];
           });
-          const seenSport = new Set(cur.sports.map(x => x.id));
-          norm.sports.forEach(s => {
-            if (!s.id || !seenSport.has(s.id)) cur.sports.push(s);
-          });
+          cur.sports = [...cur.sports, ...norm.sports];
           cur.steps = Math.max(cur.steps, norm.steps);
-          target[dk] = cur;
+          target[dk] = dedupeDay(cur);
         }
       });
       return target;
@@ -707,12 +698,21 @@
 
     function migrateData() {
       const current = loadJSON(KEY_DATA, {});
-      const legacyKeys = ['tracker_logs', 'ftg_days_v2', 'ftg_days_v1', 'gesundheit_days'];
-      legacyKeys.forEach(k => {
-        const raw = loadJSON(k, null);
-        if (raw && typeof raw === 'object') {
-          mergeDaysMap(current, raw);
-        }
+      const storedMeta = loadJSON(KEY_META, {});
+      if (!storedMeta.migratedV3) {
+        const legacyKeys = ['tracker_logs', 'ftg_days_v2', 'ftg_days_v1', 'gesundheit_days'];
+        legacyKeys.forEach(k => {
+          const raw = loadJSON(k, null);
+          if (raw && typeof raw === 'object') {
+            mergeDaysMap(current, raw);
+          }
+        });
+        storedMeta.migratedV3 = true;
+        localStorage.setItem(KEY_META, JSON.stringify(storedMeta));
+      }
+      // Einmalige Bereinigung vorhandener Duplikate aus früheren Reloads
+      Object.keys(current).forEach(dk => {
+        current[dk] = dedupeDay(current[dk]);
       });
       localStorage.setItem(KEY_DATA, JSON.stringify(current));
       return current;
