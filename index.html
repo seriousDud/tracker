@@ -812,26 +812,18 @@
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
         const body = {
-          contents: [{ parts: [{ text: `Schätze realistische Nährwerte für: "${text}". Antworte exakt als JSON mit name, kcal, p (Protein g), c (Kohlenhydrate g), f (Fett g).` }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: 'OBJECT',
-              properties: {
-                name: { type: 'STRING' },
-                kcal: { type: 'NUMBER' },
-                p: { type: 'NUMBER' },
-                c: { type: 'NUMBER' },
-                f: { type: 'NUMBER' }
-              },
-              required: ['name', 'kcal', 'p', 'c', 'f']
-            }
-          }
+          contents: [{ parts: [{ text: `Schätze realistische Nährwerte für: "${text}". Antworte NUR als reines JSON-Objekt ohne Markdown mit den Schlüsseln: name (String), kcal (Zahl), p (Protein g), c (Kohlenhydrate g), f (Fett g).` }] }],
+          generationConfig: { responseMimeType: 'application/json' }
         };
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        if (!res.ok) throw new Error('API');
-        const json = await res.json();
-        const parsed = JSON.parse(json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(json?.error?.message || `HTTP ${res.status}`);
+        }
+        const rawText = String(json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+          .replace(/```json|```/gi, '')
+          .trim();
+        const parsed = JSON.parse(rawText);
         return {
           name: parsed.name || text.trim(),
           kcal: Math.round(Number(parsed.kcal) || 0),
@@ -840,7 +832,8 @@
           f: +(Number(parsed.f) || 0).toFixed(1),
           source: 'Gemini KI'
         };
-      } catch {
+      } catch (err) {
+        toast(`KI-Fehler (${err?.message || 'API'}) – nutze Offline`);
         return offlineEstimate(text);
       }
     }
@@ -952,88 +945,176 @@
             </div>
             ${lunchSaladHtml}
             ${snacksQuickHtml}
-            <form class="meal-ai-form flex gap-2" data-cat="${cat}">
-              <input type="text" required placeholder='z. B. "100g Kartoffeln"' class="glass-input flex-1 rounded-2xl px-3.5 py-2 text-xs sm:text-sm" />
-              <button type="submit" class="btn-mint rounded-2xl px-3.5 py-2 text-xs font-bold shrink-0">+</button>
+            <div class="space-y-0.5">${listHtml}</div>
+            <form class="meal-add-form flex gap-2 pt-1" data-cat="${cat}">
+              <input type="text" placeholder="${cat} per KI hinzufügen…" class="glass-input flex-1 rounded-xl px-3 py-2 text-xs" />
+              <button type="submit" class="btn-mint rounded-xl px-3 py-2 text-xs font-bold shrink-0">+</button>
             </form>
-            <div>${listHtml}</div>
           </div>
         `;
       }).join('');
 
-      const saladBtn = document.getElementById('addSaladBtn');
-      if (saladBtn) {
-        saladBtn.addEventListener('click', () => {
-          addMeal('Mittagessen', { ...settings.salad, source: 'Standard' });
+      const addSaladBtn = document.getElementById('addSaladBtn');
+      if (addSaladBtn) {
+        addSaladBtn.addEventListener('click', () => {
+          addMeal('Mittagessen', {
+            name: settings.salad.name,
+            kcal: settings.salad.kcal,
+            p: settings.salad.p,
+            c: settings.salad.c,
+            f: settings.salad.f,
+            source: 'Standard'
+          });
         });
       }
 
-      container.querySelectorAll('.meal-ai-form').forEach(form => {
+      container.querySelectorAll('.meal-add-form').forEach(form => {
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const cat = form.dataset.cat;
           const inp = form.querySelector('input');
-          const btn = form.querySelector('button');
           const txt = inp.value.trim();
           if (!txt) return;
+          const btn = form.querySelector('button');
           btn.disabled = true;
           btn.textContent = '…';
           const est = await estimateFood(txt);
-          addMeal(cat, est);
-          inp.value = '';
           btn.disabled = false;
           btn.textContent = '+';
+          addMeal(cat, est);
+          inp.value = '';
         });
       });
     }
 
     function renderSnacks() {
       const grid = document.getElementById('snacksGrid');
-      grid.innerHTML = snacks.map(s => {
-        const k = Math.round(s.kcal);
-        const p = +Number(s.p).toFixed(1);
-        const c = +Number(s.c).toFixed(1);
-        const f = +Number(s.f).toFixed(1);
-        const salt = s.salt ? +Number(s.salt).toFixed(2) : 0;
-        return `
-          <div class="glass rounded-2xl p-4 flex flex-col justify-between gap-3">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <p class="text-sm font-bold text-[#15221d] truncate">${escapeHtml(s.name)}</p>
-                <p class="text-[11px] text-[#54665f]">${escapeHtml(s.note || 'Ganze Packung')}</p>
-              </div>
-              <span class="px-2.5 py-1 rounded-xl bg-[#d6ece3] text-[#14533d] text-xs font-bold shrink-0">${k} kcal</span>
+      if (!grid) return;
+      grid.innerHTML = snacks.map(s => `
+        <div class="glass rounded-2xl p-4 flex flex-col justify-between gap-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-[#15221d] truncate">${escapeHtml(s.name)}</p>
+              <p class="text-[11px] text-[#54665f] mt-0.5">${escapeHtml(s.note || '')}</p>
             </div>
-            <p class="text-[11px] font-medium text-[#15221d]">${p}g P · ${c}g C · ${f}g F${salt ? ` · ${salt}g Salz` : ''}</p>
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <button type="button" onclick="openSnackEditor('${s.id}')" class="text-[11px] font-semibold text-[#54665f] hover:text-[#14533d]">Bearbeiten</button>
-                <button type="button" onclick="deleteSnackTemplate('${s.id}')" class="w-6 h-6 rounded-lg hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center justify-center" title="Vorlage löschen" aria-label="Vorlage löschen">&times;</button>
-              </div>
-              <button type="button" onclick="logSnackById('${s.id}')" class="btn-mint px-3.5 py-1.5 rounded-xl text-xs font-bold">+ Loggen</button>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onclick="openSnackEditor('${s.id}')" class="w-7 h-7 rounded-xl hover:bg-white/80 text-[#14533d] text-xs font-bold" title="Bearbeiten">&#9998;</button>
+              <button type="button" onclick="deleteSnackTemplate('${s.id}')" class="w-7 h-7 rounded-xl hover:bg-rose-100 text-rose-700 text-sm font-bold" title="Löschen">&times;</button>
             </div>
           </div>
-        `;
-      }).join('');
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-[11px] font-semibold text-[#54665f]">
+              <strong class="text-[#14533d]">${Math.round(s.kcal)} kcal</strong> · ${s.p}g P · ${s.c}g C · ${s.f}g F${s.salt ? ` · ${s.salt}g Salz` : ''}
+            </p>
+            <button type="button" onclick="logSnackById('${s.id}')" class="btn-mint rounded-xl px-3 py-1.5 text-xs font-bold shrink-0">+ Loggen</button>
+          </div>
+        </div>
+      `).join('');
     }
 
-    // Navigation & Datum
-    function setActiveTab(tabName) {
-      document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
+    function switchTab(tabName) {
+      document.querySelectorAll('main > section').forEach(sec => {
         sec.classList.toggle('hidden', sec.id !== `tab-${tabName}`);
       });
       document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.tab === tabName);
       });
     }
+
     document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => setActiveTab(btn.dataset.tab));
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
     document.getElementById('datePicker').addEventListener('change', (e) => {
       if (e.target.value) {
         currentDate = e.target.value;
         render();
+      }
+    });
+
+    // Foto-Scanner (inkl. Bild-Komprimierung & klarer Fehlerausgabe)
+    function compressImageToJpeg(file, maxDim = 1200, quality = 0.8) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Datei konnte nicht gelesen werden'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Bild konnte nicht geladen werden'));
+          img.onload = () => {
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              const ratio = Math.min(maxDim / width, maxDim / height);
+              width = Math.round(width * ratio);
+              height = Math.round(height * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            resolve({ dataUrl, base64: dataUrl.split(',')[1] || '', mimeType: 'image/jpeg' });
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById('labelPhotoInput').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const currentQuickMeal = document.getElementById('quickMealSelect')?.value || 'Snacks';
+      document.getElementById('visMeal').value = currentQuickMeal;
+      const modal = document.getElementById('visionModal');
+      const statusEl = document.getElementById('visionStatus');
+
+      document.getElementById('visName').value = file.name.replace(/\.[^.]+$/, '');
+      document.getElementById('visServing').value = 100;
+      document.getElementById('visGrams').value = 100;
+      statusEl.textContent = 'Bereite Foto vor…';
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      try {
+        const { dataUrl, base64, mimeType } = await compressImageToJpeg(file);
+        document.getElementById('visionPreviewImg').src = dataUrl;
+
+        if (!settings.apiKey || !base64) {
+          statusEl.textContent = 'Kein API-Key – Werte manuell eintragen oder in Einstellungen Key hinterlegen.';
+          return;
+        }
+        statusEl.textContent = 'Analysiere Foto mit Gemini 2.0 Flash…';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
+        const payload = {
+          contents: [{
+            parts: [
+              { text: 'Lies die Nährwerttabelle pro 100g ab. Antworte NUR als reines JSON-Objekt ohne Markdown mit den Schlüsseln: name (String), kcal (Zahl), p (Protein g), c (Kohlenhydrate g), f (Fett g), serving (Bezugsgröße in g, meist 100).' },
+              { inlineData: { mimeType, data: base64 } }
+            ]
+          }],
+          generationConfig: { responseMimeType: 'application/json' }
+        };
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(json?.error?.message || `HTTP ${res.status}`);
+        }
+        const rawText = String(json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+          .replace(/```json|```/gi, '')
+          .trim();
+        const parsed = JSON.parse(rawText);
+        document.getElementById('visName').value = parsed.name || document.getElementById('visName').value;
+        document.getElementById('visServing').value = Number(parsed.serving) || 100;
+        document.getElementById('visGrams').value = Number(parsed.serving) || 100;
+        document.getElementById('visKcal').value = Math.round(Number(parsed.kcal) || 0);
+        document.getElementById('visP').value = Number(parsed.p) || 0;
+        document.getElementById('visC').value = Number(parsed.c) || 0;
+        document.getElementById('visF').value = Number(parsed.f) || 0;
+        statusEl.textContent = 'Werte erkannt – bei Bedarf anpassen und loggen.';
+      } catch (err) {
+        statusEl.textContent = `OCR-Fehler: ${err?.message || 'Unbekannter API-Fehler'} – bitte Werte manuell prüfen oder API-Key testen.`;
       }
     });
     document.getElementById('prevDayBtn').addEventListener('click', () => {
@@ -1173,74 +1254,6 @@
       addSportPreset(name, kcal);
       document.getElementById('customSportName').value = '';
       document.getElementById('customSportKcal').value = '';
-    });
-
-    // Foto-Scanner
-    document.getElementById('labelPhotoInput').addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      const currentQuickMeal = document.getElementById('quickMealSelect')?.value || 'Snacks';
-      document.getElementById('visMeal').value = currentQuickMeal;
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = String(reader.result || '');
-        const base64 = dataUrl.split(',')[1] || '';
-        document.getElementById('visionPreviewImg').src = dataUrl;
-        document.getElementById('visName').value = file.name.replace(/\.[^.]+$/, '');
-        document.getElementById('visServing').value = 100;
-        document.getElementById('visGrams').value = 100;
-        const modal = document.getElementById('visionModal');
-        modal.classList.remove('hidden');
-        modal.classList.add('flex');
-
-        if (!settings.apiKey || !base64) {
-          document.getElementById('visionStatus').textContent = 'Kein API-Key – Werte manuell eintragen oder in Einstellungen Key hinterlegen.';
-          return;
-        }
-        document.getElementById('visionStatus').textContent = 'Analysiere Foto mit Gemini 2.0 Flash…';
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
-          const payload = {
-            contents: [{
-              parts: [
-                { text: 'Lies die Nährwerttabelle pro 100g ab. Gib JSON mit name, kcal, p, c, f, serving (Bezugsgröße in g, meist 100) zurück.' },
-                { inlineData: { mimeType: file.type || 'image/jpeg', data: base64 } }
-              ]
-            }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: 'OBJECT',
-                properties: {
-                  name: { type: 'STRING' },
-                  kcal: { type: 'NUMBER' },
-                  p: { type: 'NUMBER' },
-                  c: { type: 'NUMBER' },
-                  f: { type: 'NUMBER' },
-                  serving: { type: 'NUMBER' }
-                },
-                required: ['name', 'kcal', 'p', 'c', 'f', 'serving']
-              }
-            }
-          };
-          const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-          if (!res.ok) throw new Error('Vision API');
-          const json = await res.json();
-          const parsed = JSON.parse(json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
-          document.getElementById('visName').value = parsed.name || document.getElementById('visName').value;
-          document.getElementById('visServing').value = Number(parsed.serving) || 100;
-          document.getElementById('visGrams').value = Number(parsed.serving) || 100;
-          document.getElementById('visKcal').value = Math.round(Number(parsed.kcal) || 0);
-          document.getElementById('visP').value = Number(parsed.p) || 0;
-          document.getElementById('visC').value = Number(parsed.c) || 0;
-          document.getElementById('visF').value = Number(parsed.f) || 0;
-          document.getElementById('visionStatus').textContent = 'Werte erkannt – bei Bedarf anpassen und loggen.';
-        } catch {
-          document.getElementById('visionStatus').textContent = 'OCR fehlgeschlagen – bitte Werte manuell prüfen.';
-        }
-      };
-      reader.readAsDataURL(file);
     });
 
     function scaleVisionValues() {
